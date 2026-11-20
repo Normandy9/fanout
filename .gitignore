@@ -1,0 +1,24 @@
+# Binaries
+/bin/
+/dist/
+*.exe
+*.test
+*.out
+
+# Go
+vendor/
+coverage.txt
+
+# fanout runtime state
+*.fanout-part
+*.fanout-state
+
+# Test data (large files must never be committed)
+/testdata/
+*.zip
+*.bin
+
+# Editors / OS
+.idea/
+.vscode/
+.DS_Store
