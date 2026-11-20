@@ -2,7 +2,7 @@
 
 **Resilient, verified distribution of very large files (20-30 GB+) to many devices on a LAN.**
 
-[![CI](https://github.com/OWNER/fanout/actions/workflows/ci.yml/badge.svg)](https://github.com/OWNER/fanout/actions/workflows/ci.yml)
+[![CI](https://github.com/Normandy9/fanout/actions/workflows/ci.yml/badge.svg)](https://github.com/Normandy9/fanout/actions/workflows/ci.yml)
 ![Go](https://img.shields.io/badge/go-1.22%2B-00ADD8)
 ![Status](https://img.shields.io/badge/status-early%20development-orange)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
@@ -67,7 +67,7 @@ fanout status
 Requires Go 1.22 or newer.
 
 ```bash
-git clone https://github.com/OWNER/fanout.git
+git clone https://github.com/Normandy9/fanout.git
 cd fanout
 make build        # produces ./bin/fanout
 make test

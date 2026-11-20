@@ -1,3 +1,3 @@
-module github.com/OWNER/fanout
+module github.com/Normandy9/fanout
 
 go 1.22
