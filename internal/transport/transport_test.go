@@ -2,6 +2,7 @@ package transport
 
 import (
 	"bytes"
+	"crypto/tls"
 	"encoding/binary"
 	"errors"
 	"net"
@@ -12,7 +13,15 @@ import (
 
 func pair(t *testing.T) (Conn, Conn) {
 	t.Helper()
-	l, err := TCP{}.Listen("127.0.0.1:0")
+	server, fingerprint, err := NewServerTCP()
+	if err != nil {
+		t.Fatal(err)
+	}
+	clientTransport, err := NewClientTCP(fingerprint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := server.Listen("127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -26,16 +35,63 @@ func pair(t *testing.T) (Conn, Conn) {
 		c, err := l.Accept()
 		ch <- result{c, err}
 	}()
-	client, err := TCP{}.Dial(l.Addr())
-	if err != nil {
-		t.Fatal(err)
+	type dialResult struct {
+		c   Conn
+		err error
 	}
+	dialed := make(chan dialResult, 1)
+	go func() {
+		c, err := clientTransport.Dial(l.Addr())
+		dialed <- dialResult{c, err}
+	}()
 	r := <-ch
 	if r.err != nil {
 		t.Fatal(r.err)
 	}
+	if tc, ok := r.c.(*tcpConn).c.(*tls.Conn); ok {
+		if err := tc.Handshake(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	clientResult := <-dialed
+	if clientResult.err != nil {
+		t.Fatal(clientResult.err)
+	}
+	client := clientResult.c
 	t.Cleanup(func() { client.Close(); r.c.Close() })
 	return client, r.c
+}
+
+func TestClientPinsServerFingerprint(t *testing.T) {
+	server, _, err := NewServerTCP()
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := server.Listen("127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	go func() {
+		c, err := l.Accept()
+		if err == nil {
+			defer c.Close()
+			_, _ = c.Recv()
+		}
+	}()
+	client, err := NewClientTCP("0000000000000000000000000000000000000000000000000000000000000000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.Dial(l.Addr()); err == nil {
+		t.Fatal("mismatched certificate fingerprint was accepted")
+	}
+}
+
+func TestClientRejectsMalformedFingerprint(t *testing.T) {
+	if _, err := NewClientTCP("not-a-fingerprint"); err == nil {
+		t.Fatal("malformed fingerprint accepted")
+	}
 }
 
 func TestRoundTripAllMessages(t *testing.T) {

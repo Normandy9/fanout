@@ -16,8 +16,16 @@ type MismatchError struct {
 }
 
 func (e *MismatchError) Error() string {
+	if len(e.Bad) == 0 {
+		return "chunker: chunks differ from manifest"
+	}
 	return fmt.Sprintf("chunker: %d chunk(s) differ from manifest, first at index %d", len(e.Bad), e.Bad[0])
 }
+
+const (
+	maxWorkers         = 64
+	maxHashBufferBytes = 512 << 20
+)
 
 type job struct {
 	index int64
@@ -40,6 +48,12 @@ func defaultWorkers(workers int) int {
 }
 
 func Hashes(path string, chunkSize int64, workers int) (int64, []string, error) {
+	if chunkSize <= 0 || chunkSize > manifest.MaxChunkSize {
+		return 0, nil, fmt.Errorf("chunker: chunk size %d outside (0,%d]", chunkSize, manifest.MaxChunkSize)
+	}
+	if workers > maxWorkers {
+		return 0, nil, fmt.Errorf("chunker: worker count %d exceeds limit %d", workers, maxWorkers)
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return 0, nil, err
@@ -59,6 +73,9 @@ func Hashes(path string, chunkSize int64, workers int) (int64, []string, error) 
 	if err != nil {
 		return 0, nil, err
 	}
+	if count > manifest.MaxChunks {
+		return 0, nil, fmt.Errorf("chunker: %d chunks exceeds limit %d", count, manifest.MaxChunks)
+	}
 	hashes := make([]string, count)
 	if count == 0 {
 		return size, hashes, nil
@@ -68,6 +85,13 @@ func Hashes(path string, chunkSize int64, workers int) (int64, []string, error) 
 	bufSize := chunkSize
 	if size < bufSize {
 		bufSize = size
+	}
+	bufferWorkers := int(maxHashBufferBytes/bufSize) - 1
+	if bufferWorkers < 1 {
+		bufferWorkers = 1
+	}
+	if workers > bufferWorkers {
+		workers = bufferWorkers
 	}
 	free := make(chan []byte, workers+1)
 	for i := 0; i < workers+1; i++ {

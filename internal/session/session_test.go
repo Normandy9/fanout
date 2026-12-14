@@ -7,6 +7,7 @@ import (
 	"math/rand"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -59,9 +60,11 @@ func (c *flakyConn) Recv() (transport.Message, error) {
 }
 
 type env struct {
-	data []byte
-	m    *manifest.Manifest
-	addr string
+	data   []byte
+	m      *manifest.Manifest
+	addr   string
+	source string
+	client *transport.TCP
 }
 
 func setup(t *testing.T) *env {
@@ -76,7 +79,15 @@ func setup(t *testing.T) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	l, err := transport.TCP{}.Listen("127.0.0.1:0")
+	server, fingerprint, err := transport.NewServerTCP()
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := transport.NewClientTCP(fingerprint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := server.Listen("127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +101,7 @@ func setup(t *testing.T) *env {
 		cancel()
 		<-done
 	})
-	return &env{data: data, m: m, addr: l.Addr()}
+	return &env{data: data, m: m, addr: l.Addr(), source: path, client: client}
 }
 
 func readFile(t *testing.T, path string) []byte {
@@ -105,7 +116,7 @@ func readFile(t *testing.T, path string) []byte {
 func TestFetchEndToEnd(t *testing.T) {
 	e := setup(t)
 	dir := t.TempDir()
-	path, err := Fetch(transport.TCP{}, e.addr, dir, FetchOptions{Reverify: 0})
+	path, err := Fetch(e.client, e.addr, dir, FetchOptions{Reverify: 0})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +127,7 @@ func TestFetchEndToEnd(t *testing.T) {
 
 func TestFetchWithSmallWindow(t *testing.T) {
 	e := setup(t)
-	path, err := Fetch(transport.TCP{}, e.addr, t.TempDir(), FetchOptions{Window: 1})
+	path, err := Fetch(e.client, e.addr, t.TempDir(), FetchOptions{Window: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +140,7 @@ func TestResumeAfterInterruption(t *testing.T) {
 	e := setup(t)
 	dir := t.TempDir()
 
-	_, err := Fetch(flakyTransport{Transport: transport.TCP{}, cutAfter: 5}, e.addr, dir, FetchOptions{})
+	_, err := Fetch(flakyTransport{Transport: e.client, cutAfter: 5}, e.addr, dir, FetchOptions{})
 	if err == nil {
 		t.Fatal("expected interruption error")
 	}
@@ -142,7 +153,7 @@ func TestResumeAfterInterruption(t *testing.T) {
 	}
 
 	var fetched int
-	path, err := Fetch(transport.TCP{}, e.addr, dir, FetchOptions{
+	path, err := Fetch(e.client, e.addr, dir, FetchOptions{
 		Progress: func(done, total, chunkSize int64) { fetched = int(done) },
 	})
 	if err != nil {
@@ -160,13 +171,13 @@ func TestRepeatedInterruptions(t *testing.T) {
 	e := setup(t)
 	dir := t.TempDir()
 	for i := 0; i < 3; i++ {
-		Fetch(flakyTransport{Transport: transport.TCP{}, cutAfter: 3}, e.addr, dir, FetchOptions{})
+		Fetch(flakyTransport{Transport: e.client, cutAfter: 3}, e.addr, dir, FetchOptions{})
 	}
 	list, _ := store.ListStates(dir)
 	if len(list) != 1 || list[0].Done != 9 {
 		t.Fatalf("after 3 cuts of 3 chunks: %+v", list)
 	}
-	path, err := Fetch(transport.TCP{}, e.addr, dir, FetchOptions{})
+	path, err := Fetch(e.client, e.addr, dir, FetchOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,7 +191,7 @@ func TestCorruptChunkInFlightIsRerequested(t *testing.T) {
 	corrupt := &atomic.Bool{}
 	corrupt.Store(true)
 	var logged int
-	path, err := Fetch(flakyTransport{Transport: transport.TCP{}, corrupt: corrupt}, e.addr, t.TempDir(), FetchOptions{
+	path, err := Fetch(flakyTransport{Transport: e.client, corrupt: corrupt}, e.addr, t.TempDir(), FetchOptions{
 		Logf: func(string, ...any) { logged++ },
 	})
 	if err != nil {
@@ -197,7 +208,7 @@ func TestCorruptChunkInFlightIsRerequested(t *testing.T) {
 func TestReverifyRepairsDiskCorruptionOnResume(t *testing.T) {
 	e := setup(t)
 	dir := t.TempDir()
-	Fetch(flakyTransport{Transport: transport.TCP{}, cutAfter: 6}, e.addr, dir, FetchOptions{})
+	Fetch(flakyTransport{Transport: e.client, cutAfter: 6}, e.addr, dir, FetchOptions{})
 
 	part := filepath.Join(dir, e.m.Name+store.PartSuffix)
 	f, err := os.OpenFile(part, os.O_RDWR, 0)
@@ -210,7 +221,7 @@ func TestReverifyRepairsDiskCorruptionOnResume(t *testing.T) {
 	f.Close()
 
 	var logged int
-	path, err := Fetch(transport.TCP{}, e.addr, dir, FetchOptions{
+	path, err := Fetch(e.client, e.addr, dir, FetchOptions{
 		Reverify: 0,
 		Logf:     func(string, ...any) { logged++ },
 	})
@@ -226,14 +237,38 @@ func TestReverifyRepairsDiskCorruptionOnResume(t *testing.T) {
 }
 
 func TestUnreachableSender(t *testing.T) {
-	if _, err := Fetch(transport.TCP{}, "127.0.0.1:1", t.TempDir(), FetchOptions{}); err == nil {
+	client, err := transport.NewClientTCP("0000000000000000000000000000000000000000000000000000000000000000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Fetch(client, "127.0.0.1:1", t.TempDir(), FetchOptions{}); err == nil {
 		t.Fatal("expected dial error")
+	}
+}
+
+func TestServerRejectsChangedSource(t *testing.T) {
+	e := setup(t)
+	changed := bytes.Repeat([]byte{0x42}, len(e.data))
+	if err := os.WriteFile(e.source, changed, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Fetch(e.client, e.addr, t.TempDir(), FetchOptions{})
+	var remote *transport.RemoteError
+	if !errors.As(err, &remote) || !strings.Contains(remote.Text, "changed after hashing") {
+		t.Fatalf("want source-change error, got %v", err)
+	}
+}
+
+func TestFetchRejectsExcessiveWindow(t *testing.T) {
+	e := setup(t)
+	if _, err := Fetch(e.client, e.addr, t.TempDir(), FetchOptions{Window: MaxWindow + 1}); err == nil {
+		t.Fatal("excessive request window accepted")
 	}
 }
 
 func TestServerRejectsBadHave(t *testing.T) {
 	e := setup(t)
-	c, err := transport.TCP{}.Dial(e.addr)
+	c, err := e.client.Dial(e.addr)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -253,7 +288,7 @@ func TestServerRejectsBadHave(t *testing.T) {
 
 func TestServerRejectsOutOfRangeRequest(t *testing.T) {
 	e := setup(t)
-	c, err := transport.TCP{}.Dial(e.addr)
+	c, err := e.client.Dial(e.addr)
 	if err != nil {
 		t.Fatal(err)
 	}

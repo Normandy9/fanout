@@ -44,7 +44,22 @@ type Status struct {
 	Done       int64
 }
 
-type Store struct {
+// Store is the receiver storage boundary used by a transfer session.
+type Store interface {
+	PartPath() string
+	FinalPath() string
+	Has(int64) bool
+	Counts() (done, total int64)
+	Complete() bool
+	Bitmap() []byte
+	Missing() []int64
+	WriteChunk(int64, []byte) error
+	Reverify(int) ([]int64, error)
+	Finalize(int) (string, error)
+	Close() error
+}
+
+type fileStore struct {
 	mu        sync.Mutex
 	m         *manifest.Manifest
 	file      *os.File
@@ -68,7 +83,10 @@ func popcount(b []byte) int64 {
 
 func bitmapLen(count int64) int { return int((count + 7) / 8) }
 
-func Open(dir string, m *manifest.Manifest) (*Store, error) {
+func Open(dir string, m *manifest.Manifest) (Store, error) {
+	if m == nil {
+		return nil, errors.New("store: nil manifest")
+	}
 	if err := m.Validate(); err != nil {
 		return nil, err
 	}
@@ -76,7 +94,12 @@ func Open(dir string, m *manifest.Manifest) (*Store, error) {
 		return nil, err
 	}
 	base := filepath.Join(dir, m.Name)
-	s := &Store{
+	if _, err := os.Lstat(base); err == nil {
+		return nil, fmt.Errorf("store: destination %q already exists", base)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	s := &fileStore{
 		m:         m,
 		partPath:  base + PartSuffix,
 		statePath: base + StateSuffix,
@@ -132,7 +155,7 @@ func readState(path string) (*state, error) {
 	return &st, nil
 }
 
-func (s *Store) persist() error {
+func (s *fileStore) persist() error {
 	st := state{
 		ManifestID: s.m.ID(),
 		Name:       s.m.Name,
@@ -159,10 +182,10 @@ func (s *Store) persist() error {
 	return renameErr
 }
 
-func (s *Store) PartPath() string  { return s.partPath }
-func (s *Store) FinalPath() string { return s.finalPath }
+func (s *fileStore) PartPath() string  { return s.partPath }
+func (s *fileStore) FinalPath() string { return s.finalPath }
 
-func (s *Store) Has(i int64) bool {
+func (s *fileStore) Has(i int64) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if i < 0 || i >= s.m.Count() {
@@ -171,18 +194,18 @@ func (s *Store) Has(i int64) bool {
 	return bitSet(s.have, i)
 }
 
-func (s *Store) Counts() (done, total int64) {
+func (s *fileStore) Counts() (done, total int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return popcount(s.have), s.m.Count()
 }
 
-func (s *Store) Complete() bool {
+func (s *fileStore) Complete() bool {
 	done, total := s.Counts()
 	return done == total
 }
 
-func (s *Store) Bitmap() []byte {
+func (s *fileStore) Bitmap() []byte {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := make([]byte, len(s.have))
@@ -190,7 +213,7 @@ func (s *Store) Bitmap() []byte {
 	return out
 }
 
-func (s *Store) Missing() []int64 {
+func (s *fileStore) Missing() []int64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var out []int64
@@ -202,7 +225,7 @@ func (s *Store) Missing() []int64 {
 	return out
 }
 
-func (s *Store) WriteChunk(i int64, data []byte) error {
+func (s *fileStore) WriteChunk(i int64, data []byte) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.file == nil {
@@ -231,7 +254,7 @@ func (s *Store) WriteChunk(i int64, data []byte) error {
 	return s.persist()
 }
 
-func (s *Store) Reverify(n int) ([]int64, error) {
+func (s *fileStore) Reverify(n int) ([]int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.file == nil {
@@ -267,7 +290,7 @@ func (s *Store) Reverify(n int) ([]int64, error) {
 	return cleared, nil
 }
 
-func (s *Store) Finalize(workers int) (string, error) {
+func (s *fileStore) Finalize(workers int) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.file == nil {
@@ -304,7 +327,7 @@ func (s *Store) Finalize(workers int) (string, error) {
 	return s.finalPath, nil
 }
 
-func (s *Store) Close() error {
+func (s *fileStore) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.file == nil {

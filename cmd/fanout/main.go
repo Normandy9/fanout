@@ -20,7 +20,7 @@ const usage = `fanout - resilient large-file distribution for LANs
 
 Usage:
   fanout send [-addr :9000] [-chunk-mib 32] <file>
-  fanout recv [-reverify 2] [-window 4] <sender-addr> <outdir>
+  fanout recv -fingerprint <sha256> [-reverify 2] [-window 4] <sender-addr> <outdir>
   fanout status [dir]
   fanout help
 
@@ -73,6 +73,9 @@ func runSend(args []string) error {
 		return fmt.Errorf("expected exactly one file argument")
 	}
 	path := fs.Arg(0)
+	if *chunkMiB < 1 || *chunkMiB > manifest.MaxChunkSize>>20 {
+		return fmt.Errorf("chunk size must be between 1 and %d MiB", manifest.MaxChunkSize>>20)
+	}
 
 	start := time.Now()
 	fmt.Fprintf(os.Stderr, "hashing %s ...\n", path)
@@ -82,11 +85,15 @@ func runSend(args []string) error {
 	}
 	fmt.Fprintf(os.Stderr, "hashed %d chunks in %s\n", len(m.Hashes), time.Since(start).Round(time.Millisecond))
 
-	l, err := transport.TCP{}.Listen(*addr)
+	tcp, fingerprint, err := transport.NewServerTCP()
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(os.Stderr, "serving %s (%d bytes, id %s) on %s\n", m.Name, m.Size, m.ID()[:16], l.Addr())
+	l, err := tcp.Listen(*addr)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(os.Stderr, "serving %s (%d bytes, id %s) on %s\nTLS SHA-256 fingerprint: %s\n", m.Name, m.Size, m.ID()[:16], l.Addr(), fingerprint)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
@@ -97,11 +104,19 @@ func runRecv(args []string) error {
 	fs := flag.NewFlagSet("recv", flag.ContinueOnError)
 	reverify := fs.Int("reverify", session.DefaultVerifyN, "re-hash the last N received chunks on resume (0 = all)")
 	window := fs.Int("window", session.DefaultWindow, "outstanding chunk requests")
+	fingerprint := fs.String("fingerprint", "", "sender TLS certificate SHA-256 fingerprint")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if fs.NArg() != 2 {
 		return fmt.Errorf("expected <sender-addr> <outdir>")
+	}
+	if *fingerprint == "" {
+		return fmt.Errorf("-fingerprint is required; copy it from the sender")
+	}
+	tcp, err := transport.NewClientTCP(*fingerprint)
+	if err != nil {
+		return err
 	}
 	addr, dir := fs.Arg(0), fs.Arg(1)
 
@@ -124,7 +139,7 @@ func runRecv(args []string) error {
 		fmt.Fprintf(os.Stderr, "\r%d/%d chunks (%.1f%%)  %.1f MB/s   ", done, total, 100*float64(done)/float64(max(total, 1)), rate)
 	}
 
-	path, err := session.Fetch(transport.TCP{}, addr, dir, session.FetchOptions{
+	path, err := session.Fetch(tcp, addr, dir, session.FetchOptions{
 		Reverify: *reverify,
 		Window:   *window,
 		Progress: progress,

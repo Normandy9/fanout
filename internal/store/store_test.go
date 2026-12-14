@@ -283,6 +283,26 @@ func TestEmptyFile(t *testing.T) {
 	}
 }
 
+func TestOpenRefusesExistingDestination(t *testing.T) {
+	_, m := fixture(t, 3000)
+	dir := t.TempDir()
+	target := filepath.Join(dir, m.Name)
+	want := []byte("existing output")
+	if err := os.WriteFile(target, want, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(dir, m); err == nil {
+		t.Fatal("existing destination was accepted")
+	}
+	got, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Fatalf("existing destination changed: %q", got)
+	}
+}
+
 func TestPersistSurvivesConcurrentReader(t *testing.T) {
 	data, m := fixture(t, 3000)
 	dir := t.TempDir()

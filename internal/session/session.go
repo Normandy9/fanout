@@ -14,6 +14,7 @@ import (
 
 const (
 	DefaultWindow  = 4
+	MaxWindow      = 64
 	MaxRetries     = 3
 	DefaultVerifyN = 2
 )
@@ -147,6 +148,9 @@ func serveConn(c transport.Conn, f *os.File, m *manifest.Manifest) error {
 			if int64(n) != length {
 				return fail(c, fmt.Errorf("read chunk %d: %v", index, err))
 			}
+			if manifest.HashChunk(body) != m.Hashes[index] {
+				return fail(c, fmt.Errorf("source chunk %d changed after hashing", index))
+			}
 			transport.PutChunkIndex(payload, index)
 			if err := c.Send(transport.Message{Type: transport.MsgChunk, Payload: payload[:transport.ChunkHeaderSize+length]}); err != nil {
 				return err
@@ -162,8 +166,14 @@ func serveConn(c transport.Conn, f *os.File, m *manifest.Manifest) error {
 }
 
 func Fetch(t transport.Transport, addr, dir string, opt FetchOptions) (string, error) {
-	if opt.Window <= 0 {
+	if opt.Window == 0 {
 		opt.Window = DefaultWindow
+	}
+	if opt.Window < 0 || opt.Window > MaxWindow {
+		return "", fmt.Errorf("session: request window must be between 1 and %d", MaxWindow)
+	}
+	if opt.Reverify < 0 {
+		return "", fmt.Errorf("session: reverify count cannot be negative")
 	}
 	c, err := t.Dial(addr)
 	if err != nil {

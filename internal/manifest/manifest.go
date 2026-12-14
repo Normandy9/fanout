@@ -23,7 +23,10 @@ func ChunkCount(size, chunkSize int64) (int64, error) {
 	if chunkSize <= 0 {
 		return 0, fmt.Errorf("manifest: chunk size must be positive, got %d", chunkSize)
 	}
-	return (size + chunkSize - 1) / chunkSize, nil
+	if size == 0 {
+		return 0, nil
+	}
+	return 1 + (size-1)/chunkSize, nil
 }
 
 // ChunkRange returns the byte offset and length of chunk index i.
@@ -36,9 +39,9 @@ func ChunkRange(size, chunkSize, i int64) (offset, length int64, err error) {
 		return 0, 0, fmt.Errorf("manifest: chunk index %d out of range [0,%d)", i, n)
 	}
 	offset = i * chunkSize
-	length = chunkSize
-	if offset+length > size {
-		length = size - offset
+	length = size - offset
+	if length > chunkSize {
+		length = chunkSize
 	}
 	return offset, length, nil
 }

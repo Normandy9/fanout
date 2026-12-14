@@ -117,4 +117,17 @@ func TestBuildRejectsBadInput(t *testing.T) {
 	if _, err := Build(filepath.Join(filepath.Dir(path), "missing"), 10, 1); err == nil {
 		t.Fatal("missing file accepted")
 	}
+	if _, _, err := Hashes(path, 1, maxWorkers+1); err == nil {
+		t.Fatal("excessive worker count accepted")
+	}
+	large := filepath.Join(t.TempDir(), "too-many-chunks.bin")
+	if err := os.WriteFile(large, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(large, manifest.MaxChunks+1); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := Hashes(large, 1, 1); err == nil {
+		t.Fatal("excessive chunk count accepted")
+	}
 }

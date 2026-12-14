@@ -7,9 +7,11 @@
 ![Status](https://img.shields.io/badge/status-early%20development-orange)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
-> **Status: early development.** The repository currently contains the project
-> plan, CLI skeleton and manifest/chunk math. The transfer engine is built
-> phase by phase (see [Roadmap](#roadmap)). Nothing here is production-ready yet.
+> **Status: early development.** The current CLI supports fingerprint-pinned TLS
+> transfers from one sender to independent receivers, including chunk
+> verification and resume. Peer-to-peer sharing and multicast are not
+> implemented; the transfer engine is still being validated against real LAN
+> workloads (see [Roadmap](#roadmap)).
 
 ## The problem
 
@@ -20,23 +22,23 @@ bad options:
 - restart from zero whenever the connection drops or a machine reboots;
 - walk around with an external drive.
 
-## What fanout does
+## Current capabilities
 
-fanout splits a file into verified chunks and lets receivers **share chunks with
-each other**, so distributing to *N* devices takes close to the time of sending
-to one.
+fanout can send a file from one sender to one or more independent receivers
+over TLS. Each receiver verifies chunks and can resume an interrupted transfer.
+Receivers do not yet share chunks with each other, so the sender currently
+serves the full file to every receiver.
 
 - **Resumable:** progress is persisted per chunk; a crash, reboot or unplugged
   cable resumes exactly where it stopped.
 - **Verified:** every chunk is hashed (BLAKE3) and checked on arrival, plus a
   whole-file check at the end. A corrupt 30 GB zip is the worst failure mode,
   so verification is never skipped.
-- **Fan-out friendly:** peer-to-peer swarming with rarest-first piece selection
-  removes the single-sender bottleneck.
-- **Zero-config on a LAN:** peers find each other via mDNS; a manual
-  `--peer` address is always available.
-- **Optional multicast fast path:** one transmission reaches every receiver on
-  a wired, IGMP-capable network (planned, last phase).
+- **Encrypted:** TLS protects the transfer; receivers verify the sender using
+  the certificate fingerprint shown by `fanout send`.
+
+Peer-to-peer swarming with mDNS discovery and the optional multicast fast path
+are planned, not implemented.
 
 ### What fanout cannot do
 
@@ -46,17 +48,17 @@ reliably** and to **avoid multiplying the work by the number of receivers**.
 Tunnels (WireGuard, SSH) solve connectivity, not speed, and are out of scope
 for the LAN use case.
 
-## Quick start (target UX)
+## Quick start
 
-> Commands below describe the intended interface; they are implemented
-> progressively. Run `fanout help` to see what exists today.
+> These commands use the current single-sender transfer mode. Run `fanout help`
+> to see the available options.
 
 ```bash
-# On the sender
+# On the sender. Copy the printed TLS SHA-256 fingerprint to each receiver.
 fanout send ./dataset-part1.zip
 
-# On each receiver
-fanout recv <sender-addr> ./incoming
+# On each receiver, replace <fingerprint> with the value printed by the sender.
+fanout recv -fingerprint <fingerprint> <sender-addr> ./incoming
 
 # Check a transfer
 fanout status
@@ -88,8 +90,8 @@ scripts/              Test-data and benchmark helpers
 
 Design rules:
 
-1. Every component sits behind an interface (`Transport`, `Store`,
-   `PeerSelector`) so experiments are cheap.
+1. `Transport` and `Store` are interfaces. Add the `PeerSelector` boundary when
+   the Phase 3 swarm is implemented.
 2. Benchmark before optimizing; baseline numbers live in
    [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
 3. Never trade verification for speed.
@@ -98,9 +100,9 @@ Design rules:
 
 | Phase | Goal | Status |
 |---|---|---|
-| 0 | Baselines: `iperf3`, `fio`, rsync, BitTorrent, UFTP | Not started |
+| 0 | Baselines: `iperf3`, `fio`, rsync, BitTorrent, UFTP | In progress |
 | 1 | Core engine: manifest, chunking, verified resumable 1-to-1 transfer | In progress |
-| 2 | Throughput tuning: parallel streams, pipelining, QUIC comparison | Planned |
+| 2 | Throughput tuning: parallel streams, pipelining, QUIC comparison | Planned (basic window/progress exist) |
 | 3 | Multi-receiver P2P swarm with rarest-first selection | Planned |
 | 4 | Optional multicast + forward error correction | Planned |
 | 5 | Hardening: config, logging, security review, TUI | Planned |

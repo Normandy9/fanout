@@ -22,9 +22,10 @@ const (
 )
 
 const (
-	ProtocolVersion byte  = 1
-	ChunkHeaderSize       = 8
-	MaxPayload      int64 = manifest.MaxChunkSize + 1<<20
+	ProtocolVersion    byte  = 1
+	ChunkHeaderSize          = 8
+	MaxPayload         int64 = manifest.MaxChunkSize + ChunkHeaderSize
+	MaxManifestPayload       = 72 << 20
 )
 
 var ErrTooLarge = errors.New("transport: payload exceeds limit")
@@ -88,12 +89,18 @@ func EncodeManifest(m *manifest.Manifest) (Message, error) {
 	if err != nil {
 		return Message{}, err
 	}
+	if int64(len(raw)) > MaxManifestPayload {
+		return Message{}, ErrTooLarge
+	}
 	return Message{Type: MsgManifest, Payload: raw}, nil
 }
 
 func DecodeManifest(msg Message) (*manifest.Manifest, error) {
 	if msg.Type != MsgManifest {
 		return nil, fmt.Errorf("transport: expected MANIFEST, got %s", msg.Type)
+	}
+	if int64(len(msg.Payload)) > MaxManifestPayload {
+		return nil, ErrTooLarge
 	}
 	var m manifest.Manifest
 	if err := json.Unmarshal(msg.Payload, &m); err != nil {

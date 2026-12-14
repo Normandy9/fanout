@@ -1,6 +1,9 @@
 package manifest
 
-import "testing"
+import (
+	"math"
+	"testing"
+)
 
 func TestChunkCount(t *testing.T) {
 	cases := []struct {
@@ -29,6 +32,13 @@ func TestChunkCountInvalid(t *testing.T) {
 	}
 	if _, err := ChunkCount(10, 0); err == nil {
 		t.Error("expected error for zero chunk size")
+	}
+}
+
+func TestChunkCountDoesNotOverflow(t *testing.T) {
+	got, err := ChunkCount(math.MaxInt64, 1)
+	if err != nil || got != math.MaxInt64 {
+		t.Fatalf("ChunkCount(MaxInt64, 1) = %d, %v", got, err)
 	}
 }
 
