@@ -12,8 +12,17 @@ Record every run so claims in the README are backed by numbers.
 | `iperf3` TCP | ___ MB/s |
 | `fio` seq write / read (slowest device) | ___ / ___ MB/s |
 
-Run `scripts/baseline.sh <host>` to fill the last two rows.
-Test data: `scripts/make-testdata.sh 30`.
+Run `scripts/baseline.sh <host>` (Linux/macOS) or
+`scripts/baseline.ps1 -IperfHost <host>` (Windows) to fill the last two rows.
+Test data: `scripts/make-testdata.sh 30` or `scripts/make-testdata.ps1 -SizeGiB 30`.
+Setup steps: [PHASE0-SETUP.md](PHASE0-SETUP.md).
+
+## Device inventory
+
+| Device | Role | OS | Disk type | Free space | NIC speed | Wired/Wi-Fi | iperf3 TCP MB/s | fio write / read MB/s |
+|---|---|---|---|---|---|---|---|---|
+| | sender | | | | | | | |
+| | receiver 1 | | | | | | | |
 
 ## Phase 0 baselines (30 GB file)
 
