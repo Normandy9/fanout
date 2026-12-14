@@ -21,8 +21,24 @@ Setup steps: [PHASE0-SETUP.md](PHASE0-SETUP.md).
 
 | Device | Role | OS | Disk type | Free space | NIC speed | Wired/Wi-Fi | iperf3 TCP MB/s | fio write / read MB/s |
 |---|---|---|---|---|---|---|---|---|
-| | sender | | | | | | | |
+| agrim laptop (Ryzen 7 7435HS, 16 GB RAM) | sender | Windows 11 Home | not recorded | 190 GB (C:) | 1.2 Gbps | Wi-Fi | not run | 1512 / 6216 (read likely cache-inflated, 4 GiB test) |
 | | receiver 1 | | | | | | | |
+
+## Test data
+
+| File | Size (bytes) | SHA-256 |
+|---|---|---|
+| random-20G.bin | 21474836480 | ccbdee89ac307815e72cd8d137a86ccddc4d1763f11073326e5c4df315b343fb |
+| random-30G.bin | 32212254720 | 3f355045cd2d75fa56a9a68d33a0c68ab86c5202e57e05d4fa5d6712a3300dc5 |
+
+Generated with `scripts/make-testdata.ps1` on the sender (2026-12-14).
+
+## Disk results
+
+| Date | Device | Tool | Test | Result |
+|---|---|---|---|---|
+| 2026-12-14 | sender C: | fio 3.43 | 1 MiB sequential write, 4 GiB, direct, windowsaio, iodepth 16 | 1512 MB/s |
+| 2026-12-14 | sender C: | fio 3.43 | 1 MiB sequential read, 4 GiB, direct, windowsaio, iodepth 16 | 6216 MB/s (finished in 0.7 s; likely cache-inflated, rerun with 16 GiB) |
 
 ## Phase 0 baselines (30 GB file)
 
