@@ -21,7 +21,7 @@ try {
     $nextReport = 0L
     while ($written -lt $totalBytes) {
         $rng.GetBytes($buffer)
-        $count = [int][Math]::Min($bufferSize, $totalBytes - $written)
+        $count = [int][Math]::Min([int64]$bufferSize, $totalBytes - $written)
         $stream.Write($buffer, 0, $count)
         $written += $count
         if ($written -ge $nextReport) {
